@@ -8,6 +8,7 @@ on:
     paths:
       - 'update.zip'
       - '.github/workflows/android-build.yml'
+
   workflow_dispatch:
 
 permissions:
@@ -22,13 +23,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Verify and extract project ZIP
+      - name: Extract and verify project
         shell: bash
         run: |
           set -euo pipefail
 
           if [ ! -f update.zip ]; then
-            echo "ERROR: update.zip not found in repository root."
+            echo "ERROR: update.zip not found."
             exit 1
           fi
 
@@ -46,36 +47,51 @@ jobs:
             exit 1
           fi
 
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          if ! grep -q 'name="Android"' "$PROJECT_DIR/export_presets.cfg"; then
+            echo "ERROR: Android export preset missing."
+            exit 1
+          fi
+
+          if ! grep -q 'architectures/arm64-v8a=true' "$PROJECT_DIR/export_presets.cfg"; then
+            echo "ERROR: ARM64 export is not enabled."
+            exit 1
+          fi
+
+          echo "Project verification successful."
 
       - name: Import project and build APK
         shell: bash
         run: |
           set -euo pipefail
 
+          PROJECT_DIR="extracted/VortexRacing"
+
           docker pull barichello/godot-ci:4.3
 
           docker run --rm \
+            -e PROJECT_DIR="$PROJECT_DIR" \
             -v "$GITHUB_WORKSPACE:/workspace" \
             -w /workspace \
             barichello/godot-ci:4.3 \
             bash -lc '
               set -euo pipefail
 
-              PROJECT="/workspace/${PROJECT_DIR}"
+              PROJECT="/workspace/$PROJECT_DIR"
 
               echo "Checking Godot version..."
               godot --version
 
-              echo "Importing project..."
-              godot --headless --editor \
+              echo "Importing game resources..."
+
+              godot --headless \
+                --editor \
                 --path "$PROJECT" \
                 --quit
 
-              echo "Checking Android export preset..."
+              echo "Creating build directory..."
               mkdir -p "$PROJECT/build"
 
-              echo "Running project tests..."
+              echo "Running game tests..."
 
               for test in \
                 smoke_test.gd \
@@ -95,7 +111,7 @@ jobs:
                   -s "res://tests/$test"
               done
 
-              echo "Exporting Android APK..."
+              echo "Exporting Android ARM64 APK..."
 
               godot --headless \
                 --path "$PROJECT" \
@@ -103,14 +119,13 @@ jobs:
                 "$PROJECT/build/VortexRacing-debug.apk"
 
               if [ ! -s "$PROJECT/build/VortexRacing-debug.apk" ]; then
-                echo "ERROR: APK was not generated."
+                echo "ERROR: APK export failed."
                 exit 1
               fi
 
-              echo "ANDROID BUILD SUCCESSFUL"
+              echo "APK BUILD SUCCESSFUL"
+              ls -lh "$PROJECT/build/VortexRacing-debug.apk"
             '
-        env:
-          PROJECT_DIR: ${{ env.PROJECT_DIR }}
 
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
