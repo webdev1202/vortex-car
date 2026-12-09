@@ -1,0 +1,121 @@
+
+name: Vortex Racing Android Build
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'update.zip'
+      - '.github/workflows/android-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify and extract project ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ ! -f update.zip ]; then
+            echo "ERROR: update.zip not found in repository root."
+            exit 1
+          fi
+
+          unzip -o update.zip -d extracted
+
+          PROJECT_DIR="extracted/VortexRacing"
+
+          if [ ! -f "$PROJECT_DIR/project.godot" ]; then
+            echo "ERROR: project.godot not found."
+            exit 1
+          fi
+
+          if [ ! -f "$PROJECT_DIR/export_presets.cfg" ]; then
+            echo "ERROR: export_presets.cfg not found."
+            exit 1
+          fi
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+      - name: Import project and build APK
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          docker pull barichello/godot-ci:4.3
+
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            -w /workspace \
+            barichello/godot-ci:4.3 \
+            bash -lc '
+              set -euo pipefail
+
+              PROJECT="/workspace/${PROJECT_DIR}"
+
+              echo "Checking Godot version..."
+              godot --version
+
+              echo "Importing project..."
+              godot --headless --editor \
+                --path "$PROJECT" \
+                --quit
+
+              echo "Checking Android export preset..."
+              mkdir -p "$PROJECT/build"
+
+              echo "Running project tests..."
+
+              for test in \
+                smoke_test.gd \
+                modes_test.gd \
+                ui_test.gd \
+                audio_test.gd \
+                progression_test.gd \
+                replay_test.gd \
+                difficulty_check.gd \
+                touch_test.gd \
+                render_test.gd
+              do
+                echo "Running $test"
+
+                godot --headless \
+                  --path "$PROJECT" \
+                  -s "res://tests/$test"
+              done
+
+              echo "Exporting Android APK..."
+
+              godot --headless \
+                --path "$PROJECT" \
+                --export-debug "Android" \
+                "$PROJECT/build/VortexRacing-debug.apk"
+
+              if [ ! -s "$PROJECT/build/VortexRacing-debug.apk" ]; then
+                echo "ERROR: APK was not generated."
+                exit 1
+              fi
+
+              echo "ANDROID BUILD SUCCESSFUL"
+            '
+        env:
+          PROJECT_DIR: ${{ env.PROJECT_DIR }}
+
+      - name: Upload Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: VortexRacing-debug-apk
+          path: extracted/VortexRacing/build/VortexRacing-debug.apk
+          if-no-files-found: error
+          retention-days: 14
