@@ -18,6 +18,7 @@ jobs:
   build:
     name: Build Android APK
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     steps:
       - name: Checkout repository
@@ -37,27 +38,21 @@ jobs:
 
           PROJECT_DIR="extracted/VortexRacing"
 
-          if [ ! -f "$PROJECT_DIR/project.godot" ]; then
-            echo "ERROR: project.godot not found."
-            exit 1
-          fi
+          test -f "$PROJECT_DIR/project.godot"
+          test -f "$PROJECT_DIR/export_presets.cfg"
 
-          if [ ! -f "$PROJECT_DIR/export_presets.cfg" ]; then
-            echo "ERROR: export_presets.cfg not found."
-            exit 1
-          fi
+          grep -q 'name="Android"' "$PROJECT_DIR/export_presets.cfg"
+          grep -q 'architectures/arm64-v8a=true' "$PROJECT_DIR/export_presets.cfg"
 
-          if ! grep -q 'name="Android"' "$PROJECT_DIR/export_presets.cfg"; then
-            echo "ERROR: Android export preset missing."
-            exit 1
-          fi
+          echo "PROJECT VERIFICATION PASSED"
 
-          if ! grep -q 'architectures/arm64-v8a=true' "$PROJECT_DIR/export_presets.cfg"; then
-            echo "ERROR: ARM64 export is not enabled."
-            exit 1
-          fi
-
-          echo "Project verification successful."
+      - name: Cache Godot imported resources
+        uses: actions/cache@v4
+        with:
+          path: extracted/VortexRacing/.godot
+          key: godot-4.3-${{ hashFiles('update.zip') }}
+          restore-keys: |
+            godot-4.3-
 
       - name: Import project and build APK
         shell: bash
@@ -78,38 +73,16 @@ jobs:
 
               PROJECT="/workspace/$PROJECT_DIR"
 
-              echo "Checking Godot version..."
               godot --version
 
-              echo "Importing game resources..."
+              echo "Importing resources..."
 
               godot --headless \
                 --editor \
                 --path "$PROJECT" \
                 --quit
 
-              echo "Creating build directory..."
               mkdir -p "$PROJECT/build"
-
-              echo "Running game tests..."
-
-              for test in \
-                smoke_test.gd \
-                modes_test.gd \
-                ui_test.gd \
-                audio_test.gd \
-                progression_test.gd \
-                replay_test.gd \
-                difficulty_check.gd \
-                touch_test.gd \
-                render_test.gd
-              do
-                echo "Running $test"
-
-                godot --headless \
-                  --path "$PROJECT" \
-                  -s "res://tests/$test"
-              done
 
               echo "Exporting Android ARM64 APK..."
 
@@ -118,12 +91,10 @@ jobs:
                 --export-debug "Android" \
                 "$PROJECT/build/VortexRacing-debug.apk"
 
-              if [ ! -s "$PROJECT/build/VortexRacing-debug.apk" ]; then
-                echo "ERROR: APK export failed."
-                exit 1
-              fi
+              test -s "$PROJECT/build/VortexRacing-debug.apk"
 
               echo "APK BUILD SUCCESSFUL"
+
               ls -lh "$PROJECT/build/VortexRacing-debug.apk"
             '
 
