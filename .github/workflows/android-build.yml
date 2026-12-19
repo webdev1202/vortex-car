@@ -13,15 +13,30 @@ jobs:
   build:
     name: Build Android APK
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
-      - name: Checkout repository
+      - name: Checkout Repository
         uses: actions/checkout@v4
+
+      - name: Install Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android Components
+        run: |
+          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+          yes | sdkmanager --licenses || true
 
       - name: Setup Godot
         uses: chickensoft-games/setup-godot@v2
         with:
-          version: 4.3
+          version: 4.3.0
           use-dotnet: false
 
       - name: Install Export Templates
@@ -31,27 +46,64 @@ jobs:
           unzip -q templates.tpz -d templates
           cp -r templates/templates/* ~/.local/share/godot/export_templates/4.3.stable/
 
-      - name: Locate Godot Project
+      - name: Locate Project
         run: |
-          PROJECT=$(find . -name project.godot -print -quit)
+          PROJECT=$(find . -name project.godot -not -path './.git/*' -print -quit)
+
           if [ -z "$PROJECT" ]; then
-            echo "Godot project not found"
+            ZIP=$(find . -maxdepth 2 -type f -iname '*.zip' -print -quit)
+            if [ -z "$ZIP" ]; then
+              echo "ERROR: No project.godot or ZIP found."
+              exit 1
+            fi
+
+            mkdir -p extracted
+            unzip -q "$ZIP" -d extracted
+            PROJECT=$(find extracted -name project.godot -print -quit)
+          fi
+
+          if [ -z "$PROJECT" ]; then
+            echo "ERROR: project.godot not found."
             exit 1
           fi
-          echo "PROJECT_DIR=$(dirname "$PROJECT")" >> $GITHUB_ENV
+
+          PROJECT_DIR=$(dirname "$PROJECT")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+      - name: Configure Android Environment
+        run: |
+          mkdir -p ~/.config/godot
+          cat > ~/.config/godot/editor_settings-4.tres <<EOF
+          [resource]
+          config_version=5
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/java_sdk_path = "$JAVA_HOME"
+          EOF
+
+      - name: Verify Export Preset
+        run: |
+          test -f "$PROJECT_DIR/export_presets.cfg"
+          grep -q 'name="Android"' "$PROJECT_DIR/export_presets.cfg"
+          grep -q 'platform="Android"' "$PROJECT_DIR/export_presets.cfg"
+          grep -q 'architectures/arm64-v8a=true' "$PROJECT_DIR/export_presets.cfg"
 
       - name: Import Project
         run: |
           godot --headless --editor --path "$PROJECT_DIR" --import
 
-      - name: Export Android APK
+      - name: Export APK
         run: |
           mkdir -p "$PROJECT_DIR/build"
-          godot --headless --path "$PROJECT_DIR" --export-debug "Android" "$PROJECT_DIR/build/VortexRacing-debug.apk"
+          godot --headless \
+            --path "$PROJECT_DIR" \
+            --export-debug "Android" \
+            "$PROJECT_DIR/build/VortexRacing-debug.apk"
 
       - name: Verify APK
         run: |
-          test -s "$PROJECT_DIR/build/VortexRacing-debug.apk"
+          APK="$PROJECT_DIR/build/VortexRacing-debug.apk"
+          test -s "$APK"
+          unzip -t "$APK"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
