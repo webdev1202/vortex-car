@@ -1,14 +1,9 @@
-
 name: Vortex Racing Android Build
 
 on:
   push:
     branches:
       - main
-    paths:
-      - 'update.zip'
-      - '.github/workflows/android-build.yml'
-
   workflow_dispatch:
 
 permissions:
@@ -18,90 +13,50 @@ jobs:
   build:
     name: Build Android APK
     runs-on: ubuntu-latest
-    timeout-minutes: 20
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract and verify project
-        shell: bash
-        run: |
-          set -euo pipefail
+      - name: Setup Godot
+        uses: chickensoft-games/setup-godot@v2
+        with:
+          version: 4.3
+          use-dotnet: false
 
-          if [ ! -f update.zip ]; then
-            echo "ERROR: update.zip not found."
+      - name: Install Export Templates
+        run: |
+          mkdir -p ~/.local/share/godot/export_templates/4.3.stable
+          wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz -O templates.tpz
+          unzip -q templates.tpz -d templates
+          cp -r templates/templates/* ~/.local/share/godot/export_templates/4.3.stable/
+
+      - name: Locate Godot Project
+        run: |
+          PROJECT=$(find . -name project.godot -print -quit)
+          if [ -z "$PROJECT" ]; then
+            echo "Godot project not found"
             exit 1
           fi
+          echo "PROJECT_DIR=$(dirname "$PROJECT")" >> $GITHUB_ENV
 
-          unzip -o update.zip -d extracted
-
-          PROJECT_DIR="extracted/VortexRacing"
-
-          test -f "$PROJECT_DIR/project.godot"
-          test -f "$PROJECT_DIR/export_presets.cfg"
-
-          grep -q 'name="Android"' "$PROJECT_DIR/export_presets.cfg"
-          grep -q 'architectures/arm64-v8a=true' "$PROJECT_DIR/export_presets.cfg"
-
-          echo "PROJECT VERIFICATION PASSED"
-
-      - name: Cache Godot imported resources
-        uses: actions/cache@v4
-        with:
-          path: extracted/VortexRacing/.godot
-          key: godot-4.3-${{ hashFiles('update.zip') }}
-          restore-keys: |
-            godot-4.3-
-
-      - name: Import project and build APK
-        shell: bash
+      - name: Import Project
         run: |
-          set -euo pipefail
+          godot --headless --editor --path "$PROJECT_DIR" --import
 
-          PROJECT_DIR="extracted/VortexRacing"
+      - name: Export Android APK
+        run: |
+          mkdir -p "$PROJECT_DIR/build"
+          godot --headless --path "$PROJECT_DIR" --export-debug "Android" "$PROJECT_DIR/build/VortexRacing-debug.apk"
 
-          docker pull barichello/godot-ci:4.3
+      - name: Verify APK
+        run: |
+          test -s "$PROJECT_DIR/build/VortexRacing-debug.apk"
 
-          docker run --rm \
-            -e PROJECT_DIR="$PROJECT_DIR" \
-            -v "$GITHUB_WORKSPACE:/workspace" \
-            -w /workspace \
-            barichello/godot-ci:4.3 \
-            bash -lc '
-              set -euo pipefail
-
-              PROJECT="/workspace/$PROJECT_DIR"
-
-              godot --version
-
-              echo "Importing resources..."
-
-              godot --headless \
-                --editor \
-                --path "$PROJECT" \
-                --quit
-
-              mkdir -p "$PROJECT/build"
-
-              echo "Exporting Android ARM64 APK..."
-
-              godot --headless \
-                --path "$PROJECT" \
-                --export-debug "Android" \
-                "$PROJECT/build/VortexRacing-debug.apk"
-
-              test -s "$PROJECT/build/VortexRacing-debug.apk"
-
-              echo "APK BUILD SUCCESSFUL"
-
-              ls -lh "$PROJECT/build/VortexRacing-debug.apk"
-            '
-
-      - name: Upload Android APK
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: VortexRacing-debug-apk
-          path: extracted/VortexRacing/build/VortexRacing-debug.apk
+          path: ${{ env.PROJECT_DIR }}/build/VortexRacing-debug.apk
           if-no-files-found: error
           retention-days: 14
