@@ -19,19 +19,25 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Install Java
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Install Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Configure Android SDK
+        run: |
+          echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> $GITHUB_ENV
+          echo "/usr/local/lib/android/sdk/platform-tools" >> $GITHUB_PATH
+          echo "/usr/local/lib/android/sdk/cmdline-tools/16.0/bin" >> $GITHUB_PATH
 
       - name: Install Android Components
         run: |
-          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
-          yes | sdkmanager --licenses || true
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/16.0/bin/sdkmanager"
+
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses || true
 
       - name: Setup Godot
         uses: chickensoft-games/setup-godot@v2
@@ -39,21 +45,24 @@ jobs:
           version: 4.3.0
           use-dotnet: false
 
-      - name: Install Export Templates
+      - name: Install Godot Templates
         run: |
           mkdir -p ~/.local/share/godot/export_templates/4.3.stable
+
           wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz -O templates.tpz
+
           unzip -q templates.tpz -d templates
+
           cp -r templates/templates/* ~/.local/share/godot/export_templates/4.3.stable/
 
-      - name: Locate Project
+      - name: Find Project
         run: |
           PROJECT=$(find . -name project.godot -not -path './.git/*' -print -quit)
 
           if [ -z "$PROJECT" ]; then
-            ZIP=$(find . -maxdepth 2 -type f -iname '*.zip' -print -quit)
+            ZIP=$(find . -maxdepth 3 -name '*.zip' -print -quit)
             if [ -z "$ZIP" ]; then
-              echo "ERROR: No project.godot or ZIP found."
+              echo "Project not found"
               exit 1
             fi
 
@@ -63,22 +72,11 @@ jobs:
           fi
 
           if [ -z "$PROJECT" ]; then
-            echo "ERROR: project.godot not found."
+            echo "project.godot missing"
             exit 1
           fi
 
-          PROJECT_DIR=$(dirname "$PROJECT")
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-
-      - name: Configure Android Environment
-        run: |
-          mkdir -p ~/.config/godot
-          cat > ~/.config/godot/editor_settings-4.tres <<EOF
-          [resource]
-          config_version=5
-          export/android/android_sdk_path = "$ANDROID_HOME"
-          export/android/java_sdk_path = "$JAVA_HOME"
-          EOF
+          echo "PROJECT_DIR=$(dirname "$PROJECT")" >> "$GITHUB_ENV"
 
       - name: Verify Export Preset
         run: |
@@ -91,9 +89,10 @@ jobs:
         run: |
           godot --headless --editor --path "$PROJECT_DIR" --import
 
-      - name: Export APK
+      - name: Export Android APK
         run: |
           mkdir -p "$PROJECT_DIR/build"
+
           godot --headless \
             --path "$PROJECT_DIR" \
             --export-debug "Android" \
