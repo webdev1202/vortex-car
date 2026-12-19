@@ -1,3 +1,4 @@
+
 name: Vortex Racing Android Build
 
 on:
@@ -30,6 +31,7 @@ jobs:
           java-version: '17'
 
       - name: Install Android Command Line Tools
+        shell: bash
         run: |
           set -e
 
@@ -46,6 +48,7 @@ jobs:
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
 
       - name: Install Android SDK Components
+        shell: bash
         run: |
           set -e
 
@@ -63,7 +66,6 @@ jobs:
       - name: Verify Android SDK
         run: |
           set -e
-
           test -d "$ANDROID_HOME/platforms/android-34"
           test -d "$ANDROID_HOME/build-tools/34.0.0"
           test -f "$ANDROID_HOME/ndk/23.2.8568313/source.properties"
@@ -74,10 +76,6 @@ jobs:
         with:
           version: 4.3.0
           use-dotnet: false
-
-      - name: Verify Godot Version
-        run: |
-          godot --version
 
       - name: Install Godot Export Templates
         run: |
@@ -94,32 +92,26 @@ jobs:
 
           test -s ~/.local/share/godot/export_templates/4.3.stable/android_debug.apk
 
-      - name: Locate Godot Project
+      - name: Locate and Extract Project
         shell: bash
         run: |
           set -e
 
-          PROJECT=$(find . -type f -name project.godot \
-            -not -path './.git/*' \
-            -not -path './extracted/*' -print -quit)
+          ZIP="./update(1).zip"
 
-          if [ -z "$PROJECT" ]; then
-            ZIP=$(find . -maxdepth 3 -type f -iname '*.zip' \
-              -not -path './.git/*' -print -quit)
-
-            if [ -z "$ZIP" ]; then
-              echo "ERROR: Project ZIP not found."
-              exit 1
-            fi
-
-            mkdir -p extracted
-            unzip -q "$ZIP" -d extracted
-
-            PROJECT=$(find extracted -type f -name project.godot -print -quit)
+          if [ ! -f "$ZIP" ]; then
+            echo "ERROR: update(1).zip not found"
+            exit 1
           fi
 
+          mkdir -p extracted
+
+          unzip -q "$ZIP" -d extracted
+
+          PROJECT=$(find extracted -type f -name project.godot -print -quit)
+
           if [ -z "$PROJECT" ]; then
-            echo "ERROR: project.godot not found."
+            echo "ERROR: project.godot not found in ZIP"
             exit 1
           fi
 
@@ -130,6 +122,7 @@ jobs:
           echo "Project located: $PROJECT_DIR"
 
       - name: Verify Android Export Preset
+        shell: bash
         run: |
           set -e
 
@@ -139,25 +132,10 @@ jobs:
           grep -q 'platform="Android"' "$PROJECT_DIR/export_presets.cfg"
           grep -q 'architectures/arm64-v8a=true' "$PROJECT_DIR/export_presets.cfg"
 
-          echo "Android ARM64 export preset verified."
-
-      - name: Configure Debug Signing
-        run: |
-          set -e
-
-          mkdir -p "$HOME/.android"
-
-          keytool -genkeypair \
-            -keystore "$HOME/.android/debug.keystore" \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -dname "CN=Android Debug,O=Android,C=US" \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000
+          echo "Android ARM64 preset verified"
 
       - name: Configure Godot Android Environment
+        shell: bash
         run: |
           set -e
 
@@ -169,24 +147,16 @@ jobs:
           export/android/android_sdk_path = "$ANDROID_HOME"
           export/android/java_sdk_path = "$JAVA_HOME"
           export/android/ndk_path = "$ANDROID_HOME/ndk/23.2.8568313"
-          export/android/cmake_path = "$ANDROID_HOME/cmake/3.10.2.4988404"
-          export/android/debug_keystore = "$HOME/.android/debug.keystore"
-          export/android/debug_keystore_user = "androiddebugkey"
-          export/android/debug_keystore_pass = "android"
           EOF
 
       - name: Import Godot Project
         run: |
-          set -e
-
           godot --headless --editor \
             --path "$PROJECT_DIR" \
             --import
 
       - name: Validate Godot Project
         run: |
-          set -e
-
           godot --headless \
             --path "$PROJECT_DIR" \
             --quit
